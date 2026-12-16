@@ -9,6 +9,9 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var height
+    #if os(macOS)
+    @State private var activity: (any NSObjectProtocol)?
+    #endif
     /// An iPhone on its side: everything around the panel has to fit in very little height.
     private var low: Bool { height == .compact }
     @Environment(\.requestReview) private var requestReview
@@ -108,6 +111,11 @@ struct ContentView: View {
         .onChange(of: model.busy) { _, busy in UIApplication.shared.isIdleTimerDisabled = busy }
         #endif
         #if os(macOS)
+        // Keeps macOS from slowing the app down while its window is covered.
+        .onChange(of: model.busy) { _, busy in
+            if let activity { ProcessInfo.processInfo.endActivity(activity) }
+            activity = busy ? ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Exploring a website") : nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in model.saveExploration() }
         .frame(minWidth: 650, minHeight: 600)
         #endif

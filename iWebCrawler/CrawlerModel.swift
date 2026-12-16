@@ -64,10 +64,8 @@ final class CrawlerModel: NSObject, ObservableObject, WKNavigationDelegate, WKSc
     private var darkPage = false
     var running: Bool { phase == .scanning || phase == .waiting }
     var progress: Double { linkCount > 0 ? min(1, Double(scannedCount) / Double(linkCount)) : 0 }
-    #if os(iOS)
     /// Work that stops if the device falls asleep.
     var busy: Bool { running || checking || citing }
-    #endif
     var referenceCount: Int { discoveries.filter(\.isReference).count }
     var exploredPages: [String] { isDemo ? [] : visited.sorted() }
     /// Every type the spider recognises, in the order the filters show them.
@@ -93,6 +91,8 @@ final class CrawlerModel: NSObject, ObservableObject, WKNavigationDelegate, WKSc
         self.history = history ?? .shared
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        // On a Mac the window is often behind others; the spider keeps walking there.
+        config.preferences.inactiveSchedulingPolicy = .none
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()
         webView.navigationDelegate = self

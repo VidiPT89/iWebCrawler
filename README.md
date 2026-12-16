@@ -121,7 +121,7 @@ The app icon, the in-app logo, the widget logo and the extension icons are all g
 9. Open **History** (the clock, or **⌘Y** on Mac) to reopen a past exploration and continue it.
 10. Open **Settings** for language, appearance, speed, reduced motion and same-site exploration. On Mac, use **⌘,**.
 
-Every exploration of a real website is saved to the history on this device (up to the 30 most recent); the offline demonstration is not. Opening a new address or the demonstration starts a new collection. Leaving the app pauses exploration; on iPhone and iPad the screen stays on while the spider works.
+Every exploration of a real website is saved to the history on this device (up to the 30 most recent); the offline demonstration is not. Opening a new address or the demonstration starts a new collection. Leaving the app pauses exploration; on iPhone and iPad the screen stays on while the spider works. On a Mac it goes on, more slowly, while the window is behind others.
 
 ### JSON format
 

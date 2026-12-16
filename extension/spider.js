@@ -7,7 +7,7 @@
   document.documentElement.appendChild(canvas);
   const ctx = canvas.getContext('2d');
   let running = false, index = 0, last = 0, x = innerWidth / 2, y = innerHeight / 2;
-  let target = null, scanned = new Set(), trails = [], frameID = null, lastFrame = 0;
+  let target = null, scanned = new Set(), trails = [], frameID = null, timerID = null, lastFrame = 0;
   let options = { speed: 1, reducedMotion: false, language: 'en', dark: false };
   const reduced = () => options.reducedMotion || matchMedia('(prefers-reduced-motion: reduce)').matches;
   const label = a => (a.textContent.trim() || a.getAttribute('aria-label') || a.getAttribute('title') || a.querySelector('img[alt]')?.alt || '').trim();
@@ -163,6 +163,16 @@
     if (found) post('link', found);
     try { highlight(target, type, palette[index % palette.length]); } catch {}
   }
+  // A page nobody can see gets no animation frames: the walk goes on with a timer, without drawing.
+  function schedule() {
+    if (document.hidden === true) timerID = setTimeout(() => { timerID = null; if (running) pick(); if (running) schedule(); }, 1100 / options.speed);
+    else frameID = requestAnimationFrame(frame);
+  }
+  function unschedule() {
+    if (frameID !== null) cancelAnimationFrame(frameID);
+    if (timerID !== null) clearTimeout(timerID);
+    frameID = timerID = null;
+  }
   function frame(t) {
     frameID = null;
     const d = devicePixelRatio || 1;
@@ -212,14 +222,14 @@
     ctx.fillStyle = '#f59e0b'; ctx.beginPath(); ctx.arc(0, -13, 7, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#17110d'; [-3, 3].forEach(ex => { ctx.beginPath(); ctx.arc(ex, -15, 1.6, 0, Math.PI * 2); ctx.fill(); });
     ctx.restore();
-    frameID = requestAnimationFrame(frame);
+    schedule();
   }
   window.__crawler = {
     start() {
       if (running) return;
       if (index >= links.length) refresh();
       running = true; last = 0; lastFrame = 0;
-      if (frameID === null) frameID = requestAnimationFrame(frame);
+      unschedule(); schedule();
     },
     // Everything at once, without the walk: for long pages and for anyone in a hurry.
     collect() {
@@ -234,7 +244,7 @@
       post('links', { links: found, scanned: index });
       post('complete', {});
     },
-    pause() { running = false; if (frameID !== null) cancelAnimationFrame(frameID); frameID = null; ctx.clearRect(0, 0, innerWidth, innerHeight); },
+    pause() { running = false; unschedule(); ctx.clearRect(0, 0, innerWidth, innerHeight); },
     configure(config) {
       options = { ...options, ...config };
       options.speed = Math.max(0.5, Math.min(4, Number(options.speed) || 1));
@@ -245,6 +255,7 @@
       }
     }
   };
+  if (document.addEventListener) document.addEventListener('visibilitychange', () => { if (running) { unschedule(); schedule(); } });
   post('ready', { count: links.length });
   // Some pages add their links only after loading. Keep looking for a few seconds before giving up.
   if (!links.length && typeof setTimeout === 'function') [1000, 2500, 5000].forEach(delay => setTimeout(() => {
