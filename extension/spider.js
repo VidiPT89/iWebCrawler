@@ -11,10 +11,52 @@
   let options = { speed: 1, reducedMotion: false, language: 'en', dark: false };
   const reduced = () => options.reducedMotion || matchMedia('(prefers-reduced-motion: reduce)').matches;
   const label = a => (a.textContent.trim() || a.getAttribute('aria-label') || a.getAttribute('title') || a.querySelector('img[alt]')?.alt || '').trim();
-  const links = Array.from(document.querySelectorAll('a[href]')).filter(a => {
-    try { return /^https?:$/.test(new URL(a.href).protocol) && a.getClientRects().length && label(a); }
-    catch { return false; }
-  }).slice(0, 1500);
+  const LIMIT = 1500;
+  // A DOI printed as plain text, without the punctuation that ends the sentence around it.
+  const DOI = /\b10\.\d{4,9}\/[^\s"<>]+/g;
+  function trimDOI(text) {
+    const count = (value, character) => value.split(character).length - 1;
+    let value = text;
+    for (;;) {
+      const last = value.at(-1);
+      if (/[.,;:'’”]/.test(last) || (last === ')' && count(value, ')') > count(value, '(')) || (last === ']' && count(value, ']') > count(value, '['))) value = value.slice(0, -1);
+      else return value;
+    }
+  }
+  // Each entry is something the spider can walk to: a link, or a DOI written in the text of the page.
+  function printed(linked) {
+    if (!document.createTreeWalker || !document.body) return [];
+    const walker = document.createTreeWalker(document.body, 4), found = [], known = new Set();
+    for (let node = walker.nextNode(); node && found.length < 300; node = walker.nextNode()) {
+      const text = node.nodeValue, parent = node.parentElement;
+      if (!text.includes('10.') || !parent || parent.closest('a,script,style,noscript,textarea,template') || !parent.getClientRects().length) continue;
+      for (const match of text.matchAll(DOI)) {
+        const doi = trimDOI(match[0]), key = doi.toLowerCase();
+        if (doi.length < 9 || known.has(key) || linked.has(key)) continue;
+        known.add(key);
+        const range = document.createRange();
+        range.setStart(node, match.index); range.setEnd(node, match.index + doi.length);
+        found.push({ el: parent, box: () => range.getBoundingClientRect(), href: 'https://doi.org/' + doi.replace(/[%#?]/g, encodeURIComponent), text: doi, plain: true });
+      }
+    }
+    return found;
+  }
+  function gather() {
+    const anchors = Array.from(document.querySelectorAll('a[href]')).filter(a => {
+      try { return /^https?:$/.test(new URL(a.href).protocol) && a.getClientRects().length && label(a); }
+      catch { return false; }
+    }).slice(0, LIMIT).map(a => ({ el: a, box: () => a.getBoundingClientRect(), href: a.href, text: label(a), plain: false }));
+    // DOIs that a link already points to; one merely quoted in a share button does not count.
+    const linked = new Set();
+    for (const link of anchors) {
+      if (classify(link) !== 'DOI') continue;
+      let address = link.href;
+      try { address = decodeURIComponent(address); } catch {}
+      for (const [doi] of `${address} ${link.text}`.matchAll(DOI)) linked.add(trimDOI(doi).toLowerCase());
+    }
+    try { return anchors.concat(printed(linked)).slice(0, LIMIT); } catch { return anchors; }
+  }
+  let links = [];
   // The app listens through WebKit; the browser extension installs its own receiver first.
   const send = window.__crawlerSend || (message => window.webkit?.messageHandlers?.crawler?.postMessage(message));
   function post(kind, data) { send({ kind, ...data }); }
@@ -31,10 +73,14 @@
     ['OCLC', /worldcat\.org\/(?:oclc|title)|\bOCLC\b/i],
     ['hdl', /hdl\.handle\.net|\bhdl:/i]
   ];
-  function classify(a) {
-    const text = a.href + ' ' + label(a);
+  function classify(link) {
+    // Wikipedia explains each identifier next to it, as in /wiki/PMID_(identifier): that is not a reference.
+    if (/\/wiki\/[^/]*_\(identifier\)$/i.test(link.href)) return 'Link';
+    const text = link.href + ' ' + link.text;
     return RULES.find(([, pattern]) => pattern.test(text))?.[0] ?? 'Link';
   }
+
+  links = gather();
 
   // The highlight effect: identifiers jump off the page in bright colours and mixed typefaces,
   // some inside solid blocks or turned on their side, with a wide beam from the spider.
@@ -50,20 +96,26 @@
     document.documentElement.appendChild(layer);
     return layer;
   }
-  function highlight(a, type, tone) {
-    const reference = type !== 'Link', ink = reference ? any(inks) : tone;
+  function outline(link, type, tone) {
+    const reference = type !== 'Link', ink = reference ? any(inks) : tone, a = link.el;
+    // A printed DOI shares its element with the text around it, which must keep its own look.
+    if (link.plain) return ink;
     a.style.outline = `${reference ? 2 : 1}px solid ${ink}`;
     a.style.outlineOffset = '3px';
     a.style.borderRadius = '3px';
     a.style.backgroundColor = ink + (reference ? '33' : '28');
     if (reference) { a.style.color = ink; a.style.fontFamily = any(faces); }
+    return ink;
+  }
+  function highlight(link, type, tone) {
+    const reference = type !== 'Link', ink = outline(link, type, tone);
     if (reduced() || (!reference && Math.random() > 0.4)) return;
-    const r = a.getBoundingClientRect(), left = r.left + (window.scrollX || 0), top = r.top + (window.scrollY || 0);
+    const r = link.box(), left = r.left + (window.scrollX || 0), top = r.top + (window.scrollY || 0);
     const face = any(faces), block = reference && Math.random() < 0.35;
     const size = reference ? 18 + Math.random() * 24 : 14 + Math.random() * 12;
     const turn = reference && Math.random() < 0.2 ? any([-90, 90]) : Math.random() * 8 - 4;
     const word = document.createElement('span');
-    const text = label(a), tagged = reference && !text.toLowerCase().includes(type.toLowerCase());
+    const text = link.text, tagged = reference && !text.toLowerCase().includes(type.toLowerCase());
     word.textContent = (tagged ? `${type} ${text}` : text).slice(0, 36);
     word.style.cssText = `position:absolute;left:${left + (Math.random() * 40 - 10)}px;top:${top - size * 1.1 - Math.random() * 8}px;white-space:nowrap;font:600 ${size}px ${face};` +
       `color:${block ? '#111' : ink};background:${block ? ink : 'transparent'};padding:${block ? '1px 10px' : '0'};` +
@@ -90,16 +142,25 @@
     beam.animate([{ opacity: 0, transform: `rotate(${angle}deg) scaleX(.1)` }, { opacity: 0.85, transform: `rotate(${angle}deg) scaleX(1)`, offset: 0.25 }, { opacity: 0, transform: `rotate(${angle}deg) scaleX(1)` }],
       { duration: 1100, easing: 'ease-out', fill: 'forwards' }).onfinish = () => beam.remove();
   }
+  // What the app receives for a link, once per address.
+  function report(link, type) {
+    if (scanned.has(link.href)) return null;
+    scanned.add(link.href);
+    return { url: link.href, title: link.text.slice(0, 200), type };
+  }
+  // Looks at the page again, for links that arrived after it loaded.
+  function refresh() {
+    links = gather(); index = 0; scanned.clear(); trails = [];
+    post('count', { count: links.length });
+  }
   function pick() {
     if (index >= links.length) { running = false; post('complete', {}); return; }
     target = links[index++];
-    target.scrollIntoView({ behavior: reduced() ? 'instant' : 'smooth', block: 'center' });
+    target.el.scrollIntoView({ behavior: reduced() ? 'instant' : 'smooth', block: 'center' });
     const type = classify(target);
     post('progress', { scanned: index });
-    if (!scanned.has(target.href)) {
-      scanned.add(target.href);
-      post('link', { url: target.href, title: label(target).slice(0, 200), type });
-    }
+    const found = report(target, type);
+    if (found) post('link', found);
     try { highlight(target, type, palette[index % palette.length]); } catch {}
   }
   function frame(t) {
@@ -114,7 +175,7 @@
     if (t - last > 1100 / options.speed) { last = t; pick(); }
     if (!running || !target) return;
     const dt = Math.min(50, Math.max(1, t - lastFrame)); lastFrame = t;
-    const r = target.getBoundingClientRect();
+    const r = target.box();
     const tx = Math.max(35, Math.min(innerWidth - 35, r.x + r.width / 2));
     const ty = Math.max(45, Math.min(innerHeight - 45, r.y + r.height / 2));
     const blend = reduced() ? 1 : 1 - Math.exp(-dt / 190);
@@ -128,7 +189,7 @@
     for (let i = 0; i < 8; i++) {
       const side = i < 4 ? -1 : 1, leg = i % 4;
       const a = links[Math.max(0, index - 3 + leg + (side > 0 ? 2 : 0)) % links.length];
-      const ar = a?.getBoundingClientRect();
+      const ar = a?.box();
       const phase = reduced() ? 0 : Math.sin(t / 150 + i * 1.8) * 7;
       const desiredX = ar ? ar.x + (side > 0 ? ar.width : 0) : x + side * 110;
       const desiredY = ar ? ar.y + ar.height / 2 : y + (leg - 1.5) * 45;
@@ -156,9 +217,22 @@
   window.__crawler = {
     start() {
       if (running) return;
-      if (index >= links.length) { index = 0; scanned.clear(); trails = []; }
+      if (index >= links.length) refresh();
       running = true; last = 0; lastFrame = 0;
       if (frameID === null) frameID = requestAnimationFrame(frame);
+    },
+    // Everything at once, without the walk: for long pages and for anyone in a hurry.
+    collect() {
+      this.pause();
+      if (index === 0 || index >= links.length) refresh();
+      const found = [];
+      for (; index < links.length; index++) {
+        const link = links[index], type = classify(link), item = report(link, type);
+        if (item) found.push(item);
+        try { outline(link, type, palette[index % palette.length]); } catch {}
+      }
+      post('links', { links: found, scanned: index });
+      post('complete', {});
     },
     pause() { running = false; if (frameID !== null) cancelAnimationFrame(frameID); frameID = null; ctx.clearRect(0, 0, innerWidth, innerHeight); },
     configure(config) {
@@ -172,4 +246,10 @@
     }
   };
   post('ready', { count: links.length });
+  // Some pages add their links only after loading. Keep looking for a few seconds before giving up.
+  if (!links.length && typeof setTimeout === 'function') [1000, 2500, 5000].forEach(delay => setTimeout(() => {
+    if (running || links.length) return;
+    links = gather();
+    if (links.length) post('late', { count: links.length });
+  }, delay));
 })();

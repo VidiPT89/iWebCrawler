@@ -43,6 +43,8 @@ final class Preferences: ObservableObject {
         SharedStore.reloadWidgets()
     }
     func text(_ pt: String, _ en: String) -> String { language == .portuguese ? pt : en }
+    /// Identifier names are the same in every language; an ordinary link is not.
+    func typeName(_ type: String) -> String { type == "Link" ? text("Ligação", "Link") : type == "hdl" ? "Handle" : type }
 }
 
 enum Brand {

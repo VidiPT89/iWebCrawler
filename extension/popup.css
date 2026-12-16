@@ -18,6 +18,8 @@
 /* Fixed pixel sizes only: Safari lays the popover out in a 1px viewport first, so vw or % widths collapse it to nothing. */
 html { width: 360px; background: var(--bg); }
 body { margin: 0; width: 360px; min-width: 360px; min-height: 420px; background: var(--bg); color: var(--fg); font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+/* iPhone and iPad show the popup in a sheet wider than 360px: fill it. */
+@media (min-width: 361px) { html, body { width: auto; } }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 header { display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px; }
 .logo { width: 38px; height: 38px; border-radius: 50%; box-shadow: 0 0 14px #ee661f55; }
@@ -61,5 +63,6 @@ main { margin: 0 16px; padding: 14px; background: var(--surface); border: 1px so
 .empty { margin: 14px 0 2px; color: var(--muted); font-size: 12px; }
 footer { display: flex; gap: 8px; padding: 12px 16px 14px; }
 footer button { flex: 1; border: 1px solid var(--line); background: var(--surface); border-radius: 9px; padding: 8px; font-weight: 500; }
+#collect { flex: 1.7; white-space: nowrap; }
 footer button:disabled { opacity: .45; cursor: default; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

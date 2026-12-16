@@ -1,4 +1,5 @@
 import SwiftUI
+import StoreKit
 import WebKit
 
 struct ContentView: View {
@@ -7,6 +8,13 @@ struct ContentView: View {
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var height
+    /// An iPhone on its side: everything around the panel has to fit in very little height.
+    private var low: Bool { height == .compact }
+    @Environment(\.requestReview) private var requestReview
+    @ObservedObject private var incoming = IncomingAddress.shared
+    @AppStorage("finishedExplorations") private var finished = 0
+    @AppStorage("reviewedVersion") private var reviewedVersion = ""
     private var scheme: ColorScheme { prefs.appearance.scheme ?? systemScheme }
     var body: some View {
         ZStack {
@@ -14,7 +22,7 @@ struct ContentView: View {
                 let wide = geometry.size.width >= 940
                 VStack(spacing: 0) {
                     header(wide: wide)
-                    addressBar.padding(.horizontal, wide ? 28 : 16).padding(.bottom, 18)
+                    if !low { addressBar.padding(.horizontal, wide ? 28 : 16).padding(.bottom, 18) }
                     if let error = model.error {
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: "exclamationmark.circle").foregroundStyle(Brand.orange)
@@ -22,6 +30,14 @@ struct ContentView: View {
                             Spacer()
                             Button { model.error = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel(prefs.text("Fechar aviso", "Dismiss message"))
                         }.padding(14).background(Brand.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10)).padding(.horizontal, wide ? 28 : 16).padding(.bottom, 12)
+                    }
+                    if let notice = model.notice {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "text.book.closed").foregroundStyle(Brand.accent(scheme))
+                            Text(notice).font(.caption)
+                            Spacer()
+                            Button { model.notice = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel(prefs.text("Fechar aviso", "Dismiss message"))
+                        }.padding(14).background(Brand.amber.opacity(0.12), in: RoundedRectangle(cornerRadius: 10)).padding(.horizontal, wide ? 28 : 16).padding(.bottom, 12)
                     }
                     HStack(spacing: 16) {
                         VStack(spacing: 0) {
@@ -41,7 +57,7 @@ struct ContentView: View {
                             }
                         }.background(Brand.surface(scheme)).clipShape(RoundedRectangle(cornerRadius: 16))
                             .overlay(RoundedRectangle(cornerRadius: 16).stroke(.primary.opacity(0.07)))
-                        if wide && model.tab != 2 {
+                        if wide && !low && model.tab != 2 {
                             DiscoveriesView(model: model).frame(width: 320).clipShape(RoundedRectangle(cornerRadius: 16))
                                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(.primary.opacity(0.07)))
                         }
@@ -74,37 +90,63 @@ struct ContentView: View {
         .onChange(of: prefs.language) { _, _ in model.configure(dark: scheme == .dark) }
         .onChange(of: prefs.speed) { _, _ in model.configure(dark: scheme == .dark) }
         .onChange(of: prefs.reducedMotion) { _, _ in model.configure(dark: scheme == .dark) }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { model.pause() } }
+        // Looking at a notification, or at another window on a Mac, must not stop the spider; leaving the app does.
+        .onChange(of: scenePhase) { _, phase in if phase == .background { model.pause() } else if phase == .inactive { model.saveExploration() } }
         .onAppear { model.configure(dark: scheme == .dark) }
         .onOpenURL { model.open($0) }
+        .onChange(of: incoming.address, initial: true) { _, _ in
+            // With several windows open, only the first one to notice takes it.
+            guard let address = incoming.address else { return }
+            incoming.address = nil; model.visit(address)
+        }
+        .onChange(of: model.finishedExplorations) { _, _ in askForReview() }
         #if os(iOS)
         .sensoryFeedback(.impact(weight: .light), trigger: model.referenceCount) { old, new in new > old && !prefs.reducedMotion }
         #endif
+        #if os(iOS)
+        // A long page takes minutes: the screen stays on while there is work to finish.
+        .onChange(of: model.busy) { _, busy in UIApplication.shared.isIdleTimerDisabled = busy }
+        #endif
         #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in model.saveExploration() }
         .frame(minWidth: 650, minHeight: 600)
         #endif
     }
     private func dismissSplash() {
         withAnimation(reduce || prefs.reducedMotion ? nil : .easeOut(duration: 0.55)) { model.showSplash = false }
     }
+    /// Asks once per version, from the third finished exploration on. The system decides whether to show anything.
+    private func askForReview() {
+        finished += 1
+        guard finished >= 3, reviewedVersion != AppInfo.version else { return }
+        let tab = model.tab
+        Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            // Never in the way: only when the result is still on screen and nothing else was started.
+            guard scenePhase == .active, model.tab == tab, model.phase == .complete, !model.citing, !model.checking,
+                  !model.showHistory, !model.showSettings, model.selectedDiscovery == nil else { return }
+            reviewedVersion = AppInfo.version
+            requestReview()
+        }
+    }
     private func header(wide: Bool) -> some View {
         HStack(alignment: .center, spacing: 12) {
-            LogoMark(size: wide ? 48 : 36)
-            VStack(alignment: .leading, spacing: 4) {
+            LogoMark(size: low ? 30 : wide ? 48 : 36)
+            if low { addressBar } else { VStack(alignment: .leading, spacing: 4) {
                 Text("iWebCrawler").font(.system(size: wide ? 27 : 21, weight: .semibold, design: .rounded)).tracking(-0.8)
-                if wide { Text(prefs.text("EXPLORA. LIGA. DESCOBRE.", "EXPLORE. CONNECT. DISCOVER.")).font(.system(size: 9, weight: .medium, design: .monospaced)).tracking(2.4).foregroundStyle(.secondary) }
+                if wide && !low { Text(prefs.text("EXPLORA. LIGA. DESCOBRE.", "EXPLORE. CONNECT. DISCOVER.")).font(.system(size: 9, weight: .medium, design: .monospaced)).tracking(2.4).foregroundStyle(.secondary) }
             }
-            Spacer()
+            Spacer() }
             Button { model.showDemo() } label: {
                 Label(prefs.text("Demonstração", "Demo"), systemImage: "sparkle").font(.caption.weight(.medium)).lineLimit(1)
-                    .labelStyle(AdaptiveLabelStyle(iconOnly: !wide))
+                    .labelStyle(AdaptiveLabelStyle(iconOnly: !wide || low))
             }.buttonStyle(.bordered).controlSize(.small).accessibilityLabel(prefs.text("Demonstração", "Demo"))
             Button { model.showHistory = true } label: { Image(systemName: "clock.arrow.circlepath").font(.system(size: 17, weight: .regular)).frame(width: 34, height: 34) }
                 .buttonStyle(.plain).accessibilityLabel(prefs.text("Histórico", "History")).accessibilityIdentifier("history.open").keyboardShortcut("y", modifiers: .command)
             Button { model.showSettings = true } label: { Image(systemName: "gearshape").font(.system(size: 17, weight: .regular)).frame(width: 34, height: 34) }
                 .buttonStyle(.plain).accessibilityLabel(prefs.text("Definições", "Settings")).accessibilityIdentifier("settings.open")
                 .keyboardShortcut(",", modifiers: .command)
-        }.padding(.horizontal, wide ? 28 : 16).padding(.top, wide ? 24 : 16).padding(.bottom, wide ? 24 : 16)
+        }.padding(.horizontal, wide ? 28 : 16).padding(.top, low ? 6 : wide ? 24 : 16).padding(.bottom, low ? 6 : wide ? 24 : 16)
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
     private var addressBar: some View {
@@ -118,7 +160,7 @@ struct ContentView: View {
                 #endif
             Button { model.load() } label: { Image(systemName: "arrow.right").font(.system(size: 14, weight: .semibold)).frame(width: 32, height: 30).background(Brand.amber.opacity(0.15), in: RoundedRectangle(cornerRadius: 7)) }
                 .buttonStyle(.plain).accessibilityLabel(prefs.text("Abrir endereço", "Open address"))
-        }.padding(12).background(Brand.surface(scheme), in: RoundedRectangle(cornerRadius: 12))
+        }.padding(low ? 5 : 12).background(Brand.surface(scheme), in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(.primary.opacity(0.09)))
     }
     private func workspaceToolbar(wide: Bool) -> some View {
@@ -133,27 +175,35 @@ struct ContentView: View {
                 Text(model.isDemo ? prefs.text("COLEÇÃO LOCAL", "LOCAL COLLECTION") : (model.webView.url?.host ?? "WEB"))
                     .font(.system(size: 9, design: .monospaced)).tracking(1).foregroundStyle(.secondary).lineLimit(1)
             }
-        }.padding(12).background(.primary.opacity(0.025))
+        }.padding(low ? 6 : 12).background(.primary.opacity(0.025))
     }
     private func controlBar(wide: Bool) -> some View {
-        VStack(spacing: 12) {
-            HStack(alignment: .center, spacing: wide ? 30 : 16) {
+        VStack(spacing: low ? 5 : 12) {
+            HStack(alignment: .center, spacing: wide ? 30 : 12) {
                 metric(model.pageCount, prefs.text("página", "page"), prefs.text("páginas", "pages"))
                 metric(model.discoveries.count, prefs.text("ligação", "link"), prefs.text("ligações", "links"))
                 if wide { metric(model.referenceCount, prefs.text("referência", "reference"), prefs.text("referências", "references")) }
                 Spacer(minLength: 4)
-                if wide {
+                if wide || low {
                     VStack(alignment: .trailing, spacing: 6) {
                         Text(model.status(prefs)).font(.caption).foregroundStyle(.secondary)
                         Text("\(model.scannedCount) / \(model.linkCount)").font(.system(size: 10, design: .monospaced)).foregroundStyle(Brand.accent(scheme))
                     }
                 }
+                Button { model.collectAll() } label: {
+                    Label(prefs.text("Recolher tudo", "Collect all"), systemImage: "bolt.fill").font(.subheadline.weight(.medium)).lineLimit(1)
+                        .labelStyle(AdaptiveLabelStyle(iconOnly: !wide)).padding(.horizontal, 12).frame(minWidth: 44, minHeight: 42)
+                        .background(Brand.amber.opacity(0.15), in: RoundedRectangle(cornerRadius: 12)).contentShape(Rectangle())
+                }.buttonStyle(.plain).foregroundStyle(Brand.accent(scheme)).keyboardShortcut("e", modifiers: [.command, .shift])
+                    .disabled(!model.loaded || model.linkCount == 0 || model.phase == .waiting).opacity(!model.loaded || model.linkCount == 0 || model.phase == .waiting ? 0.45 : 1)
+                    .help(prefs.text("Recolher todas as ligações de uma vez, sem animação", "Collect every link at once, without the animation"))
+                    .accessibilityLabel(prefs.text("Recolher tudo", "Collect all")).accessibilityIdentifier("explore.collect")
                 Button { model.toggle() } label: {
-                    Label(model.running ? prefs.text("Pausar", "Pause") : model.phase == .paused ? prefs.text("Retomar", "Resume") : prefs.text("Explorar", "Explore"), systemImage: model.running ? "pause.fill" : "play.fill")
+                    Label(model.running ? prefs.text("Pausar", "Pause") : model.phase == .paused ? prefs.text("Retomar", "Resume") : prefs.text("Explorar", "Explore"), systemImage: model.running ? "pause.fill" : "play.fill").lineLimit(1).fixedSize()
                 }.buttonStyle(ActionButtonStyle()).keyboardShortcut("e", modifiers: .command).disabled(!model.loaded || model.linkCount == 0)
                     .opacity(!model.loaded || model.linkCount == 0 ? 0.45 : 1).accessibilityIdentifier("explore.toggle")
             }
-            if !wide {
+            if !wide && !low {
                 HStack { Text(model.status(prefs)); Spacer(); Text("\(model.scannedCount) / \(model.linkCount)").monospacedDigit() }.font(.system(size: 10)).foregroundStyle(.secondary)
             }
             GeometryReader { geometry in
@@ -163,13 +213,13 @@ struct ContentView: View {
                         .animation(reduce || prefs.reducedMotion ? nil : .easeOut(duration: 0.3), value: model.progress)
                 }
             }.frame(height: 3).accessibilityLabel(prefs.text("Progresso", "Progress")).accessibilityValue("\(Int(model.progress * 100))%")
-        }.padding(.horizontal, wide ? 28 : 16).padding(.top, 18).padding(.bottom, 16)
+        }.padding(.horizontal, wide ? 28 : 16).padding(.top, low ? 5 : 18).padding(.bottom, low ? 2 : 16)
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
     private func metric(_ value: Int, _ singular: String, _ plural: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("\(value)").font(.system(size: 23, weight: .medium, design: .rounded)).monospacedDigit().contentTransition(.numericText())
-            Text(value == 1 ? singular : plural).font(.system(size: 10)).foregroundStyle(.secondary)
+            Text("\(value)").font(.system(size: 23, weight: .medium, design: .rounded)).monospacedDigit().contentTransition(.numericText()).lineLimit(1).minimumScaleFactor(0.6)
+            Text(value == 1 ? singular : plural).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
         }.accessibilityElement(children: .combine)
     }
 }

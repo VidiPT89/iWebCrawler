@@ -4,8 +4,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: '6.0'
-    MARKETING_VERSION: '1.2'
-    CURRENT_PROJECT_VERSION: '4'
+    MARKETING_VERSION: '1.3'
+    CURRENT_PROJECT_VERSION: '5'
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: S769436W24
 settingGroups:
@@ -38,6 +38,8 @@ targets:
     info:
       path: Config/iWebCrawler-iOS-Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleURLTypes:
           - CFBundleURLName: dev.ividi.iwebcrawler
             CFBundleURLSchemes: [iwebcrawler]

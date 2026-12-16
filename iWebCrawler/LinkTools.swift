@@ -26,22 +26,34 @@ enum LinkChecker {
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 10
-        config.httpAdditionalHeaders = ["User-Agent": "iWebCrawler/1.2 (link check)"]
+        config.httpAdditionalHeaders = ["User-Agent": "\(AppInfo.agent) (link check)"]
         return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
     }()
 
-    /// HTTP status code, -1 when the server cannot be reached, -2 for plain HTTP links, which App Transport Security blocks outside the browser.
-    static func status(of address: String) async -> Int {
+    /// HTTP status code, nil when this device is offline (which says nothing about the link), -1 when the server cannot be reached, -2 for plain HTTP links, which App Transport Security blocks outside the browser.
+    static func status(of address: String) async -> Int? {
         guard let url = URL(string: address), url.scheme?.lowercased() == "https" else { return -2 }
         var request = URLRequest(url: url); request.httpMethod = "HEAD"
-        guard let code = await code(for: request) else { return -1 }
-        guard [403, 405, 501].contains(code) else { return code }
+        guard let head = try? await code(for: request) else { return nil }
+        // Many servers answer HEAD with an error, or not at all, for pages that open normally. Only a GET may call a link broken.
+        guard needsGET(head) else { return head }
         var fallback = URLRequest(url: url); fallback.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-        return await self.code(for: fallback) ?? code
+        guard let answer = try? await self.code(for: fallback) else { return nil }
+        if answer == unreachable { return head }
+        // 416 refuses the one-byte range, for instance on an empty page: the address itself exists.
+        return answer == 416 ? 200 : answer
     }
-    private static func code(for request: URLRequest) async -> Int? {
-        guard let (_, response) = try? await session.data(for: request) else { return nil }
-        return (response as? HTTPURLResponse)?.statusCode
+    private static let unreachable = -1
+    static func needsGET(_ head: Int) -> Bool { head == unreachable || (head >= 400 && head != 429) }
+    /// Returns as soon as the headers arrive, so a server that ignores the range never sends a whole file.
+    private static func code(for request: URLRequest) async throws -> Int {
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            bytes.task.cancel()
+            return (response as? HTTPURLResponse)?.statusCode ?? unreachable
+        } catch let error as URLError where ![.cancelled, .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff].contains(error.code) {
+            return unreachable
+        }
     }
 }
 
@@ -49,7 +61,6 @@ enum LinkChecker {
 struct RobotsRules {
     private var rules: [(allow: Bool, pattern: String)] = []
     static let allowAll = RobotsRules()
-    static let disallowAll: RobotsRules = { var rules = RobotsRules(); rules.rules = [(false, "/")]; return rules }()
     private init() {}
 
     init(_ text: String, agent: String = "iwebcrawler") {
@@ -92,22 +103,16 @@ struct RobotsRules {
     }
 
     private static let session = URLSession(configuration: .ephemeral)
-    static func fetch(scheme: String, host: String) async -> RobotsRules {
-        guard let url = URL(string: "\(scheme)://\(host)/robots.txt") else { return .allowAll }
+    /// Nil when the rules cannot be read for now (no network, server error): nothing may be followed, but it is worth asking again.
+    static func fetch(host: String) async -> RobotsRules? {
+        // App Transport Security blocks plain HTTP outside the browser, so the rules always come over HTTPS.
+        guard let url = URL(string: "https://\(host)/robots.txt") else { return .allowAll }
         var request = URLRequest(url: url, timeoutInterval: 8)
-        request.setValue("iWebCrawler/1.2", forHTTPHeaderField: "User-Agent")
+        request.setValue(AppInfo.agent, forHTTPHeaderField: "User-Agent")
         guard let (data, response) = try? await session.data(for: request),
-              let code = (response as? HTTPURLResponse)?.statusCode else { return .disallowAll }
-        if code >= 500 { return .disallowAll }
+              let code = (response as? HTTPURLResponse)?.statusCode else { return nil }
+        if code >= 500 { return nil }
         guard code < 300 else { return .allowAll }
         return RobotsRules(String(decoding: data, as: UTF8.self))
-    }
-}
-
-enum CollectionExport {
-    static func csv(_ items: [Discovery]) -> String {
-        func field(_ value: String) -> String { "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
-        let rows = items.map { [field($0.title), field($0.url), field($0.type), field($0.page), $0.status.map(String.init) ?? ""].joined(separator: ",") }
-        return (["title,url,type,page,status"] + rows).joined(separator: "\r\n") + "\r\n"
     }
 }

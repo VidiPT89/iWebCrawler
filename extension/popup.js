@@ -5,20 +5,20 @@ const TEXT = {
     settings: 'Definições', language: 'Idioma', appearance: 'Aparência', system: 'Sistema', light: 'Claro', dark: 'Escuro',
     speed: 'Velocidade', reducedMotion: 'Reduzir movimento', developedBy: 'Desenvolvido por',
     links: ['ligação', 'ligações'], references: ['referência', 'referências'],
-    explore: 'Explorar', pause: 'Pausar', resume: 'Retomar', restart: 'Recomeçar',
+    link: 'Ligação', collect: 'Recolher tudo', explore: 'Explorar', pause: 'Pausar', resume: 'Retomar', restart: 'Recomeçar',
     ready: 'Pronto para explorar', scanning: 'A seguir o fio', paused: 'Exploração em pausa', complete: 'Exploração concluída',
     noLinks: 'Sem ligações nesta página', all: 'Tudo', copy: 'Copiar', copied: 'Copiado',
-    empty: 'Carrega em Explorar: a aranha percorre esta página e cada ligação encontrada aparece aqui.',
+    empty: 'Carrega em Explorar: a aranha percorre esta página e cada ligação encontrada aparece aqui. Com pressa? Usa Recolher tudo.',
     blocked: 'Esta página está protegida pelo browser (páginas internas e lojas de extensões). Abre um site normal para explorar.'
   },
   en: {
     settings: 'Settings', language: 'Language', appearance: 'Appearance', system: 'System', light: 'Light', dark: 'Dark',
     speed: 'Speed', reducedMotion: 'Reduce motion', developedBy: 'Developed by',
     links: ['link', 'links'], references: ['reference', 'references'],
-    explore: 'Explore', pause: 'Pause', resume: 'Resume', restart: 'Explore again',
+    link: 'Link', collect: 'Collect all', explore: 'Explore', pause: 'Pause', resume: 'Resume', restart: 'Explore again',
     ready: 'Ready to explore', scanning: 'Following the thread', paused: 'Exploration paused', complete: 'Exploration complete',
     noLinks: 'No links on this page', all: 'All', copy: 'Copy', copied: 'Copied',
-    empty: 'Choose Explore: the spider walks through this page and every link it finds appears here.',
+    empty: 'Choose Explore: the spider walks through this page and every link it finds appears here. In a hurry? Use Collect all.',
     blocked: 'The browser protects this page (internal pages and extension stores). Open a regular website to explore it.'
   }
 };
@@ -28,6 +28,8 @@ let prefs = { language: navigator.language?.toLowerCase().startsWith('pt') ? 'pt
 let tab = null, state = null, filter = 'All', blocked = false;
 
 const t = key => TEXT[prefs.language][key];
+// Identifier names are the same in every language; an ordinary link is not.
+const typeName = type => type === 'Link' ? t('link') : type === 'hdl' ? 'Handle' : type;
 const plural = (n, key) => t(key)[n === 1 ? 0 : 1];
 
 async function inject(func, args = []) {
@@ -46,6 +48,7 @@ function command(action, options) {
   if (!crawler || !state) return null;
   crawler.configure(options);
   if (action === 'start') { state.phase = 'scanning'; crawler.start(); }
+  if (action === 'collect') { state.phase = 'scanning'; crawler.collect(); }
   if (action === 'pause') { state.phase = 'paused'; crawler.pause(); }
   return globalThis.__iwcSnapshot();
 }
@@ -76,6 +79,7 @@ function render() {
   $('bar').style.width = percent + '%'; $('bar').parentElement.setAttribute('aria-valuenow', percent);
   const toggle = $('toggle');
   toggle.disabled = blocked || !state || total === 0;
+  $('collect').disabled = toggle.disabled;
   $('toggle-label').textContent = phase === 'scanning' ? t('pause') : phase === 'paused' ? t('resume') : phase === 'complete' ? t('restart') : t('explore');
   $('notice').hidden = !blocked; $('notice').textContent = blocked ? t('blocked') : '';
 
@@ -83,7 +87,7 @@ function render() {
   if (!present.includes(filter)) filter = 'All';
   $('filters').replaceChildren(...(links.length ? present : []).map(type => {
     const button = document.createElement('button');
-    button.type = 'button'; button.textContent = type === 'All' ? t('all') : type;
+    button.type = 'button'; button.textContent = type === 'All' ? t('all') : typeName(type);
     button.setAttribute('aria-pressed', String(type === filter));
     button.addEventListener('click', () => { filter = type; render(); });
     return button;
@@ -92,7 +96,7 @@ function render() {
   $('list').replaceChildren(...visible.map(link => {
     const item = document.createElement('li'), anchor = document.createElement('a');
     anchor.href = link.url; anchor.target = '_blank'; anchor.rel = 'noopener';
-    const type = document.createElement('span'); type.className = 'type'; type.textContent = link.type.toUpperCase();
+    const type = document.createElement('span'); type.className = 'type'; type.textContent = typeName(link.type).toUpperCase();
     const title = document.createElement('span'); title.className = 'title'; title.textContent = link.title;
     const host = document.createElement('span'); host.className = 'host';
     try { host.textContent = new URL(link.url).host; } catch { host.textContent = link.url; }
@@ -105,7 +109,8 @@ function render() {
 function exportData(kind) {
   const links = state?.links ?? [];
   if (kind === 'json') return JSON.stringify(links, null, 2);
-  const field = value => '"' + String(value).replaceAll('"', '""') + '"';
+  // Titles come from any website: an apostrophe keeps a spreadsheet from running one as a formula.
+  const field = value => '"' + String(value).replace(/^(?=[=+\-@\t\r])/, "'").replaceAll('"', '""') + '"';
   return ['title,url,type,page', ...links.map(l => [l.title, l.url, l.type, l.page].map(field).join(','))].join('\r\n') + '\r\n';
 }
 function download(kind) {
@@ -147,6 +152,9 @@ async function init() {
     const action = state?.phase === 'scanning' ? 'pause' : 'start';
     state = await inject(command, [action, options()]) ?? state; render();
   });
+  $('collect').addEventListener('click', async () => {
+    state = await inject(command, ['collect', options()]) ?? state; render();
+  });
   $('settings-toggle').addEventListener('click', () => {
     const panel = $('settings'); panel.hidden = !panel.hidden;
     $('settings-toggle').setAttribute('aria-expanded', String(!panel.hidden));
@@ -166,7 +174,7 @@ async function init() {
   });
   // Some browsers deliver page messages to the popup unreliably, so it also asks while the spider walks.
   setInterval(async () => {
-    if (state?.phase !== 'scanning' || blocked) return;
+    if (blocked || (state?.phase !== 'scanning' && state?.total !== 0)) return;
     try { state = await inject(() => globalThis.__iwcSnapshot?.() ?? null) ?? state; render(); } catch {}
   }, 1000);
 }

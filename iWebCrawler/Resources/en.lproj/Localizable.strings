@@ -1,0 +1,6 @@
+"Explore a website" = "Explore a website";
+"Opens a website in iWebCrawler, ready to explore." = "Opens a website in iWebCrawler, ready to explore.";
+"Address" = "Address";
+"The web address to explore." = "The web address to explore.";
+"Explore ${address}" = "Explore ${address}";
+"Enter an HTTP or HTTPS address." = "Enter an HTTP or HTTPS address.";

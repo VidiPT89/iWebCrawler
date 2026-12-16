@@ -9,13 +9,16 @@ struct ConnectionMap: View {
     @State private var offset: CGSize = .zero
     @State private var gestureScale: CGFloat = 1
     @State private var gestureOffset: CGSize = .zero
+    @Environment(\.verticalSizeClass) private var height
+    /// An iPhone on its side: the map takes the whole panel and only the zoom buttons stay over it.
+    private var low: Bool { height == .compact }
     private var zoom: CGFloat { min(4, max(0.6, scale * gestureScale)) }
     private var shift: CGSize { CGSize(width: offset.width + gestureOffset.width, height: offset.height + gestureOffset.height) }
     private var moving: Bool { model.running && !reduce && !prefs.reducedMotion }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
+            if !low { header }
             GeometryReader { geometry in
                 let layout = MapLayout(discoveries: model.discoveries, explored: model.exploredPages, size: geometry.size)
                 let center = CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2)
@@ -38,12 +41,13 @@ struct ConnectionMap: View {
                 .accessibilityValue(prefs.text("\(model.discoveries.count) ligações em \(model.pageCount) páginas", "\(model.discoveries.count) links across \(model.pageCount) pages"))
             }
             .clipped()
+            .overlay(alignment: .topTrailing) { if low, !model.discoveries.isEmpty { zoomControls.padding(10) } }
             .overlay {
                 if model.discoveries.isEmpty {
                     VStack(spacing: 12) { LogoMark(size: 72); Text(prefs.text("A tua teia começa com uma ligação.", "Your web begins with one link.")).font(.caption).foregroundStyle(.secondary) }
                 }
             }
-            legend
+            if !low { legend }
         }.background(Brand.surface(scheme))
     }
 
@@ -52,7 +56,7 @@ struct ConnectionMap: View {
         return HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(pages > 1 ? prefs.text("\(pages) páginas. Muitos caminhos.", "\(pages) pages. Many paths.") : prefs.text("Uma página. Muitos caminhos.", "One page. Many paths.")).font(.system(.title2, design: .serif))
-                Text(prefs.text("As últimas 60 ligações, ligadas à página onde foram encontradas. Toca num ponto para ver os detalhes.", "The latest 60 links, connected to the page where they were found. Tap a point for details.")).font(.caption).foregroundStyle(.secondary)
+                Text(prefs.text("As últimas \(MapLayout.capacity) ligações, ligadas à página onde foram encontradas. Toca num ponto para ver os detalhes.", "The latest \(MapLayout.capacity) links, connected to the page where they were found. Tap a point for details.")).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             if model.discoveries.isEmpty { Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(Brand.accent(scheme)) } else { zoomControls }
@@ -86,7 +90,7 @@ struct ConnectionMap: View {
     private func draw(_ layout: MapLayout, in context: inout GraphicsContext, place: (CGPoint) -> CGPoint, time: Double) {
         let center = place(CGPoint(x: context.clipBoundingRect.midX, y: context.clipBoundingRect.midY))
         let radius = MapLayout.radius(for: context.clipBoundingRect.size) * zoom
-        for ring in [0.32, 0.84, 1.0] {
+        for ring in [0.32] + MapLayout.rings(for: layout.leaves.count) {
             let r = radius * ring
             context.stroke(Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)), with: .color(Brand.amber.opacity(0.12)), style: StrokeStyle(lineWidth: 1, dash: [2, 6]))
         }
@@ -114,7 +118,9 @@ struct ConnectionMap: View {
             if leaf.discovery.health.isProblem { context.fill(node, with: .color(Brand.broken)) }
             else if leaf.discovery.type == "Link" { context.stroke(node, with: .color(Brand.amber), lineWidth: 1.5) }
             else { context.fill(node, with: .color(Brand.orange)) }
-            if showAll || i.isMultiple(of: 3) {
+            // On a crowded map only the outer ring has room for labels.
+            let crowded = layout.leaves.count > 120 && zoom < 1.6 && hypot(p.x - center.x, p.y - center.y) < radius * 0.97
+            if !crowded, showAll || i.isMultiple(of: layout.leaves.count > 120 ? 1 : 3) {
                 // Labels sit outside the ring, in the direction of their point, so neighbours do not collide.
                 let dx = p.x - center.x, dy = p.y - center.y, distance = max(1, hypot(dx, dy))
                 let anchor = UnitPoint(x: 0.5 - dx / distance * 0.5, y: 0.5 - dy / distance * 0.5)
@@ -126,11 +132,21 @@ struct ConnectionMap: View {
                 context.draw(Text(text).font(.system(size: 9, design: .monospaced)).foregroundStyle(Brand.accent(scheme)), at: at, anchor: anchor)
             }
         }
+        var named: [CGRect] = []
         for hub in layout.hubs {
             let p = place(hub.point)
             context.fill(Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)), with: .color(Brand.amber))
             if layout.hubs.count > 1 {
-                context.draw(Text(Self.shortPage(hub.page)).font(.system(size: 9, weight: .semibold, design: .monospaced)).foregroundStyle(.primary), at: CGPoint(x: p.x, y: p.y - 15))
+                // Above the hub, or below it when another name is already there; otherwise only the hub shows.
+                let name = Self.shortPage(hub.page), width = CGFloat(name.count) * 5.6
+                for y in [p.y - 15, p.y + 15] {
+                    let frame = CGRect(x: p.x - width / 2, y: y - 6, width: width, height: 12)
+                    guard !named.contains(where: { $0.intersects(frame) }) else { continue }
+                    named.append(frame)
+                    if layout.leaves.count > 24 { context.fill(Path(roundedRect: frame.insetBy(dx: -4, dy: -2), cornerRadius: 5), with: .color(Brand.surface(scheme).opacity(0.88))) }
+                    context.draw(Text(name).font(.system(size: 9, weight: .semibold, design: .monospaced)).foregroundStyle(.primary), at: CGPoint(x: p.x, y: y))
+                    break
+                }
             }
         }
     }

@@ -11,14 +11,17 @@
   };
   globalThis.__iwc = state;
   globalThis.__iwcSnapshot = snapshot;
+  const add = link => {
+    if (seen.has(link.url)) return;
+    seen.add(link.url);
+    state.links.push({ title: link.title, url: link.url, type: link.type, page: state.page });
+  };
   globalThis.__crawlerSend = message => {
-    if (message.kind === 'ready') state.total = message.count;
+    if (['ready', 'late', 'count'].includes(message.kind)) state.total = message.count;
     else if (message.kind === 'progress') state.scanned = message.scanned;
     else if (message.kind === 'complete') state.phase = 'complete';
-    else if (message.kind === 'link' && !seen.has(message.url)) {
-      seen.add(message.url);
-      state.links.push({ title: message.title, url: message.url, type: message.type, page: state.page });
-    }
+    else if (message.kind === 'link') add(message);
+    else if (message.kind === 'links') { message.links.forEach(add); state.scanned = message.scanned; }
     notify();
   };
 })();

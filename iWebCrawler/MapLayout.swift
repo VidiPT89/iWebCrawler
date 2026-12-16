@@ -5,7 +5,12 @@ import Foundation
 struct MapLayout {
     struct Hub { let page: String; let point: CGPoint }
     struct Leaf { let discovery: Discovery; let point: CGPoint; let hub: CGPoint }
-    static let capacity = 60
+    static let capacity = 300
+    /// How far apart the rings of points are, as a share of the radius.
+    static func rings(for count: Int) -> [CGFloat] {
+        let total = count <= 24 ? 1 : max(2, min(5, Int((Double(count) / 60).rounded(.up))))
+        return (0..<total).map { 1 - CGFloat($0) * min(0.16, 0.5 / CGFloat(total)) }
+    }
     let hubs: [Hub]
     let leaves: [Leaf]
     /// Links that were themselves explored, drawn from the page that found them to their own hub.
@@ -18,7 +23,7 @@ struct MapLayout {
         for entry in entries where !pages.contains(entry.page) { pages.append(entry.page) }
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let radius = Self.radius(for: size)
-        let stagger = entries.count > 24
+        let rings = Self.rings(for: entries.count)
         var hubs: [Hub] = [], leaves: [Leaf] = [], slot = 0
         for page in pages {
             let group = entries.filter { $0.page == page }
@@ -27,7 +32,7 @@ struct MapLayout {
             hubs.append(Hub(page: page, point: hub))
             for (index, entry) in group.enumerated() {
                 let angle = (Double(slot) + 0.5) / Double(entries.count) * 2 * .pi - .pi / 2
-                let distance = radius * (stagger && !index.isMultiple(of: 2) ? 0.84 : 1)
+                let distance = radius * rings[index % rings.count]
                 leaves.append(Leaf(discovery: entry, point: CGPoint(x: center.x + cos(angle) * distance, y: center.y + sin(angle) * distance), hub: hub))
                 slot += 1
             }

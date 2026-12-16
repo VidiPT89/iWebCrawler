@@ -3,21 +3,21 @@ import WidgetKit
 
 struct HistoryEntry: TimelineEntry {
     let date: Date
-    let explorations: [Exploration]
+    let history: HistorySummary
     let portuguese: Bool
     func text(_ pt: String, _ en: String) -> String { portuguese ? pt : en }
 
     static func current() -> HistoryEntry {
         let saved = SharedStore.defaults?.string(forKey: "language")
         let portuguese = saved.map { $0 == "pt-PT" } ?? (Locale.preferredLanguages.first?.hasPrefix("pt") == true)
-        return HistoryEntry(date: Date(), explorations: HistoryStore.load(), portuguese: portuguese)
+        return HistoryEntry(date: Date(), history: .load(), portuguese: portuguese)
     }
     static let sample: HistoryEntry = {
         func link(_ type: String) -> Discovery { Discovery(id: UUID(), title: type, url: "https://example.org", type: type, page: "https://en.wikipedia.org/wiki/Spider") }
         let wiki = Exploration(id: UUID(), date: Date().addingTimeInterval(-3_600), start: "https://en.wikipedia.org/wiki/Spider", pages: ["https://en.wikipedia.org/wiki/Spider"],
                                discoveries: [link("DOI"), link("PMID"), link("Link"), link("Link")])
         let quotes = Exploration(id: UUID(), date: Date().addingTimeInterval(-86_400), start: "https://quotes.toscrape.com", pages: [], discoveries: [link("Link")])
-        return HistoryEntry(date: Date(), explorations: [wiki, quotes], portuguese: Locale.preferredLanguages.first?.hasPrefix("pt") == true)
+        return HistoryEntry(date: Date(), history: HistorySummary([wiki, quotes]), portuguese: Locale.preferredLanguages.first?.hasPrefix("pt") == true)
     }()
 }
 
@@ -25,7 +25,7 @@ struct HistoryProvider: TimelineProvider {
     func placeholder(in context: Context) -> HistoryEntry { .sample }
     func getSnapshot(in context: Context, completion: @escaping (HistoryEntry) -> Void) {
         let entry = HistoryEntry.current()
-        completion(context.isPreview && entry.explorations.isEmpty ? .sample : entry)
+        completion(context.isPreview && entry.history.latest.isEmpty ? .sample : entry)
     }
     // The app reloads the widget whenever the history or the language changes; the hourly refresh is only a safety net.
     func getTimeline(in context: Context, completion: @escaping (Timeline<HistoryEntry>) -> Void) {
@@ -35,7 +35,7 @@ struct HistoryProvider: TimelineProvider {
 
 private enum WidgetLink {
     static let history = URL(string: "iwebcrawler://history")!
-    static func open(_ item: Exploration) -> URL { URL(string: "iwebcrawler://history/\(item.id.uuidString)")! }
+    static func open(_ item: HistorySummary.Item) -> URL { URL(string: "iwebcrawler://history/\(item.id.uuidString)")! }
 }
 
 private let widgetBackground = LinearGradient(colors: [Color(red: 0.07, green: 0.06, blue: 0.05), Color(red: 0.02, green: 0.02, blue: 0.04)], startPoint: .top, endPoint: .bottom)
@@ -67,10 +67,10 @@ struct HistoryWidgetView: View {
             HStack(alignment: .top) {
                 logo(38)
                 Spacer()
-                if !entry.explorations.isEmpty { count(entry.explorations.count) }
+                if entry.history.total > 0 { count(entry.history.total) }
             }
             Spacer(minLength: 6)
-            if let last = entry.explorations.first {
+            if let last = entry.history.latest.first {
                 Text(last.host).font(.system(.subheadline, design: .rounded, weight: .semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.75)
                 Text(summary(last)).font(.caption2).foregroundStyle(Brand.gold)
                 Text(ago(last.date)).font(.caption2).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
@@ -78,7 +78,7 @@ struct HistoryWidgetView: View {
                 emptyText
             }
         }
-        .widgetURL(entry.explorations.first.map(WidgetLink.open) ?? WidgetLink.history)
+        .widgetURL(entry.history.latest.first.map(WidgetLink.open) ?? WidgetLink.history)
     }
 
     private var medium: some View {
@@ -89,11 +89,11 @@ struct HistoryWidgetView: View {
                 Text("iWebCrawler").font(.system(.headline, design: .rounded, weight: .semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
                 Text(entry.text("Explorações", "Explorations")).font(.caption2).foregroundStyle(.white.opacity(0.55))
             }.frame(width: 104, alignment: .leading)
-            if entry.explorations.isEmpty {
+            if entry.history.latest.isEmpty {
                 emptyText.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(entry.explorations.prefix(3).enumerated()), id: \.element.id) { index, item in
+                    ForEach(Array(entry.history.latest.enumerated()), id: \.element.id) { index, item in
                         Link(destination: WidgetLink.open(item)) {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(item.host).font(.system(.footnote, design: .rounded, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
@@ -104,7 +104,7 @@ struct HistoryWidgetView: View {
                                 }.font(.caption2)
                             }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
                         }
-                        if index < min(entry.explorations.count, 3) - 1 { Divider().overlay(Color.white.opacity(0.12)) }
+                        if index < entry.history.latest.count - 1 { Divider().overlay(Color.white.opacity(0.12)) }
                     }
                     Spacer(minLength: 0)
                 }
@@ -116,7 +116,7 @@ struct HistoryWidgetView: View {
     private var rectangular: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text("iWebCrawler").font(.headline).widgetAccentable()
-            if let last = entry.explorations.first {
+            if let last = entry.history.latest.first {
                 Text(last.host).font(.caption).lineLimit(1)
                 Text(summary(last)).font(.caption2).foregroundStyle(.secondary)
             } else {
@@ -124,7 +124,7 @@ struct HistoryWidgetView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .widgetURL(entry.explorations.first.map(WidgetLink.open) ?? WidgetLink.history)
+        .widgetURL(entry.history.latest.first.map(WidgetLink.open) ?? WidgetLink.history)
     }
 
     private var circular: some View {
@@ -154,8 +154,8 @@ struct HistoryWidgetView: View {
     private func ago(_ date: Date) -> String {
         date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated).locale(Locale(identifier: entry.portuguese ? "pt-PT" : "en")))
     }
-    private func summary(_ item: Exploration) -> String {
-        let links = item.discoveries.count, refs = item.referenceCount
+    private func summary(_ item: HistorySummary.Item) -> String {
+        let links = item.links, refs = item.references
         let linkWord = links == 1 ? entry.text("ligação", "link") : entry.text("ligações", "links")
         let refWord = refs == 1 ? entry.text("ref.", "ref.") : entry.text("refs.", "refs.")
         return "\(links) \(linkWord) · \(refs) \(refWord)"
