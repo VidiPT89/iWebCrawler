@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   checks:
-    runs-on: macos-latest
+    runs-on: macos-15-intel # the arm64 runners were out of capacity
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
